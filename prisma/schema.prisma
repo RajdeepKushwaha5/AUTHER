@@ -1,0 +1,1181 @@
+// AUTHΞR Platform - Database Schema
+// Production-ready schema for content publishing platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER MANAGEMENT
+// ============================================
+
+model User {
+  id         String  @id @default(cuid())
+  clerkId    String  @unique // Clerk user ID
+  email      String  @unique
+  username   String  @unique
+  name       String?
+  bio        String? @db.Text
+  avatar     String?
+  coverImage String?
+  website    String?
+  twitter    String?
+  github     String?
+  linkedin   String?
+
+  // Settings
+  isActive Boolean  @default(true)
+  role     UserRole @default(USER)
+
+  // Username change tracking
+  lastUsernameChange DateTime?
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  lastLoginAt DateTime?
+
+  // Relations
+  posts         Post[]
+  comments      Comment[]
+  claps         Clap[]
+  bookmarks     Bookmark[]
+  notifications Notification[] @relation("NotificationRecipient")
+  wallet        Wallet?        @relation("UserWallet")
+  settings      UserSettings?
+
+  // Library & Reading
+  readingLists   ReadingList[]
+  readingHistory ReadingHistory[]
+
+  // Social
+  following    Follow[] @relation("UserFollowing")
+  followers    Follow[] @relation("UserFollowers")
+  blockedUsers Block[]  @relation("BlockInitiator")
+  blockedBy    Block[]  @relation("BlockedUser")
+  reports      Report[] @relation("ReportInitiator")
+
+  // Community & Groups
+  groupsCreated       CommunityGroup[]   @relation("GroupCreator")
+  groupMemberships    GroupMembership[]  @relation("UserGroupMemberships")
+  discussions         Discussion[]       @relation("UserDiscussions")
+  discussionReplies   DiscussionReply[]  @relation("UserDiscussionReplies")
+  eventsCreated       CommunityEvent[]   @relation("EventCreator")
+  eventParticipations EventParticipant[] @relation("UserEventParticipations")
+
+  @@index([email])
+  @@index([username])
+  @@index([clerkId])
+  @@index([createdAt])
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+// User Settings Model
+model UserSettings {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Privacy Settings
+  publicProfile Boolean @default(true)
+  showEmail     Boolean @default(false)
+  allowDMs      Boolean @default(true)
+  allowComments Boolean @default(true)
+
+  // Notification Settings
+  notifyFollowers     Boolean @default(true)
+  notifyComments      Boolean @default(true)
+  notifyTips          Boolean @default(true)
+  notifyWeekly        Boolean @default(true)
+  notifyOpportunities Boolean @default(true)
+
+  // Integration Settings
+  twitterConnected Boolean @default(false)
+  twitterHandle    String?
+  discordConnected Boolean @default(false)
+  discordUsername  String?
+  githubConnected  Boolean @default(false)
+  githubUsername   String?
+
+  // Security Settings
+  twoFactorEnabled   Boolean   @default(false)
+  twoFactorSecret    String? // Encrypted 2FA secret
+  lastPasswordChange DateTime?
+
+  // Wallet Settings
+  walletConnected Boolean @default(false)
+  walletAddress   String?
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// ============================================
+// CONTENT MANAGEMENT
+// ============================================
+
+model Post {
+  id         String  @id @default(cuid())
+  title      String
+  slug       String  @unique
+  excerpt    String? @db.Text
+  content    String  @db.Text
+  coverImage String?
+
+  // Publishing
+  status      PostStatus @default(DRAFT)
+  publishedAt DateTime?
+
+  // Metrics
+  viewCount Int @default(0)
+  readTime  Int @default(0) // in minutes
+
+  // Discovery & Trending
+  genre           String? // fantasy, sci-fi, mystery, romance, horror, thriller, poetry, etc.
+  isFeatured      Boolean @default(false)
+  isTrending      Boolean @default(false)
+  trendingRank    Int?
+  engagementScore Float   @default(0) // Calculated score for ranking
+
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+
+  // Author
+  authorId String
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  tags      PostTag[]
+  comments  Comment[]
+  claps     Clap[]
+  bookmarks Bookmark[]
+  nft       StoryNFT?  @relation("PostNFT")
+
+  // Library & Reading
+  readingListItems ReadingListItem[]
+  readingHistory   ReadingHistory[]
+
+  @@index([authorId])
+  @@index([status])
+  @@index([publishedAt])
+  @@index([slug])
+  @@index([createdAt])
+  @@index([genre])
+  @@index([engagementScore])
+  @@index([publishedAt, engagementScore])
+  @@index([isTrending, trendingRank])
+}
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model Tag {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  slug        String  @unique
+  description String?
+  color       String?
+
+  // Metrics
+  postCount  Int     @default(0)
+  trending   Boolean @default(false)
+  growthRate Float   @default(0) // Percentage growth in usage
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  posts PostTag[]
+
+  @@index([slug])
+  @@index([postCount])
+  @@index([trending])
+}
+
+model PostTag {
+  id     String @id @default(cuid())
+  postId String
+  tagId  String
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([postId, tagId])
+  @@index([postId])
+  @@index([tagId])
+}
+
+// ============================================
+// ENGAGEMENT
+// ============================================
+
+model Comment {
+  id      String @id @default(cuid())
+  content String @db.Text
+
+  // Hierarchy
+  parentId String?
+  parent   Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies  Comment[] @relation("CommentReplies")
+
+  // Relations
+  postId   String
+  post     Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId String
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  // Metrics
+  likeCount Int @default(0)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([postId])
+  @@index([authorId])
+  @@index([parentId])
+  @@index([createdAt])
+}
+
+model Clap {
+  id    String @id @default(cuid())
+  count Int    @default(1) // Users can clap multiple times
+
+  postId String
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([postId, userId])
+  @@index([postId])
+  @@index([userId])
+}
+
+model Bookmark {
+  id String @id @default(cuid())
+
+  postId String
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Reading progress tracking
+  progress   Int       @default(0) // 0-100 percentage
+  lastReadAt DateTime?
+  notes      String?   @db.Text
+  archived   Boolean   @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, postId])
+  @@index([userId])
+  @@index([postId])
+  @@index([userId, archived])
+  @@index([userId, progress])
+}
+
+model ReadingList {
+  id          String  @id @default(cuid())
+  userId      String
+  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  description String? @db.Text
+  isPublic    Boolean @default(false)
+  color       String  @default("bg-blue-500")
+  icon        String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  items ReadingListItem[]
+
+  @@index([userId])
+  @@index([userId, updatedAt])
+}
+
+model ReadingListItem {
+  id     String      @id @default(cuid())
+  listId String
+  list   ReadingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  postId String
+  post   Post        @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  order Int
+  notes String? @db.Text
+
+  addedAt DateTime @default(now())
+
+  @@unique([listId, postId])
+  @@index([listId])
+  @@index([postId])
+  @@index([listId, order])
+}
+
+model ReadingHistory {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postId       String
+  post         Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  readAt       DateTime @default(now())
+  readDuration Int      @default(0) // seconds spent reading
+  progress     Int      @default(0) // 0-100 percentage
+  completed    Boolean  @default(false)
+  rating       Int? // 1-5 stars
+
+  @@unique([userId, postId])
+  @@index([userId])
+  @@index([postId])
+  @@index([userId, readAt])
+  @@index([userId, completed])
+}
+
+// ============================================
+// SOCIAL FEATURES
+// ============================================
+
+model Follow {
+  id String @id @default(cuid())
+
+  followerId  String
+  follower    User   @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  followingId String
+  following   User   @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+}
+
+model Block {
+  id String @id @default(cuid())
+
+  blockerId String
+  blocker   User   @relation("BlockInitiator", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User   @relation("BlockedUser", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
+  @@index([blockerId])
+  @@index([blockedId])
+}
+
+model Report {
+  id String @id @default(cuid())
+
+  // Reporter
+  reporterId String
+  reporter   User   @relation("ReportInitiator", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  // What's being reported (polymorphic)
+  targetType ReportTarget // POST, COMMENT, USER
+  targetId   String // ID of the post, comment, or user
+
+  // Report details
+  reason      ReportReason
+  description String?      @db.Text
+  status      ReportStatus @default(PENDING)
+
+  // Moderation
+  reviewedBy String?
+  reviewedAt DateTime?
+  notes      String?   @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([targetType, targetId])
+  @@index([reporterId])
+  @@index([status])
+}
+
+enum ReportTarget {
+  POST
+  COMMENT
+  USER
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  HATE_SPEECH
+  VIOLENCE
+  INAPPROPRIATE_CONTENT
+  COPYRIGHT
+  MISINFORMATION
+  OTHER
+}
+
+enum ReportStatus {
+  PENDING
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+// ============================================
+// COMMUNITY & GROUPS
+// ============================================
+
+model CommunityGroup {
+  id          String  @id @default(cuid())
+  name        String
+  slug        String  @unique
+  description String? @db.Text
+  image       String?
+  coverImage  String?
+  category    String? // Fantasy, Poetry, Sci-Fi, Mystery, etc.
+
+  // Settings
+  isPublic     Boolean @default(true)
+  isVerified   Boolean @default(false)
+  isTrending   Boolean @default(false)
+  trendingRank Int?
+
+  // Metrics
+  memberCount     Int @default(0)
+  discussionCount Int @default(0)
+
+  // Creator
+  createdById String
+  createdBy   User   @relation("GroupCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  members     GroupMembership[]
+  discussions Discussion[]
+  events      CommunityEvent[]
+
+  @@index([slug])
+  @@index([createdById])
+  @@index([category])
+  @@index([isTrending, trendingRank])
+  @@index([memberCount])
+  @@index([createdAt])
+}
+
+model GroupMembership {
+  id      String @id @default(cuid())
+  groupId String
+  userId  String
+
+  role GroupRole @default(MEMBER)
+
+  // Relations
+  group CommunityGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User           @relation("UserGroupMemberships", fields: [userId], references: [id], onDelete: Cascade)
+
+  // Timestamps
+  joinedAt DateTime @default(now())
+
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@index([userId])
+  @@index([role])
+}
+
+enum GroupRole {
+  OWNER
+  ADMIN
+  MODERATOR
+  MEMBER
+}
+
+model Discussion {
+  id      String  @id @default(cuid())
+  title   String
+  content String? @db.Text
+
+  // Group context
+  groupId String?
+  group   CommunityGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  // Author
+  authorId String
+  author   User   @relation("UserDiscussions", fields: [authorId], references: [id], onDelete: Cascade)
+
+  // Metrics
+  viewCount  Int @default(0)
+  replyCount Int @default(0)
+
+  // Status
+  isPinned Boolean @default(false)
+  isLocked Boolean @default(false)
+
+  // Timestamps
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  lastActiveAt DateTime? // Last reply timestamp
+
+  // Relations
+  replies DiscussionReply[]
+  tags    DiscussionTag[]
+
+  @@index([groupId])
+  @@index([authorId])
+  @@index([createdAt])
+  @@index([lastActiveAt])
+  @@index([isPinned])
+  @@index([viewCount])
+}
+
+model DiscussionReply {
+  id      String @id @default(cuid())
+  content String @db.Text
+
+  // Discussion
+  discussionId String
+  discussion   Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+
+  // Threading (for nested replies)
+  parentReplyId String?
+  parentReply   DiscussionReply?  @relation("ReplyThreading", fields: [parentReplyId], references: [id], onDelete: Cascade)
+  childReplies  DiscussionReply[] @relation("ReplyThreading")
+
+  // Author
+  authorId String
+  author   User   @relation("UserDiscussionReplies", fields: [authorId], references: [id], onDelete: Cascade)
+
+  // Metrics
+  likeCount Int @default(0)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([discussionId])
+  @@index([authorId])
+  @@index([parentReplyId])
+  @@index([createdAt])
+}
+
+model DiscussionTag {
+  id           String @id @default(cuid())
+  discussionId String
+  name         String
+
+  discussion Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+
+  @@unique([discussionId, name])
+  @@index([discussionId])
+  @@index([name])
+}
+
+model CommunityEvent {
+  id          String  @id @default(cuid())
+  title       String
+  description String? @db.Text
+  image       String?
+
+  // Schedule
+  eventDate DateTime
+  eventTime String?
+  timezone  String   @default("UTC")
+  duration  Int? // in minutes
+
+  // Type & Location
+  type     EventType
+  location String? // For in-person events
+  meetLink String? // For virtual events
+
+  // Capacity
+  maxParticipants Int?
+
+  // Group context (optional - can be platform-wide events)
+  groupId String?
+  group   CommunityGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  // Creator
+  createdById String
+  createdBy   User   @relation("EventCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  // Status
+  isCancelled Boolean @default(false)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  participants EventParticipant[]
+
+  @@index([groupId])
+  @@index([createdById])
+  @@index([eventDate])
+  @@index([type])
+  @@index([createdAt])
+}
+
+enum EventType {
+  VIRTUAL
+  IN_PERSON
+  HYBRID
+  COMMUNITY
+  SPECIAL
+}
+
+model EventParticipant {
+  id      String @id @default(cuid())
+  eventId String
+  userId  String
+
+  status RsvpStatus @default(INTERESTED)
+
+  // Relations
+  event CommunityEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User           @relation("UserEventParticipations", fields: [userId], references: [id], onDelete: Cascade)
+
+  // Timestamps
+  rsvpAt    DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([eventId, userId])
+  @@index([eventId])
+  @@index([userId])
+  @@index([status])
+}
+
+enum RsvpStatus {
+  GOING
+  INTERESTED
+  NOT_GOING
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model Notification {
+  id      String           @id @default(cuid())
+  type    NotificationType
+  title   String
+  message String
+  link    String?
+
+  // Metadata (JSON for flexibility)
+  metadata Json?
+
+  // Status
+  isRead Boolean @default(false)
+
+  // Recipient
+  recipientId String
+  recipient   User   @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([recipientId, isRead])
+  @@index([createdAt])
+}
+
+enum NotificationType {
+  CLAP
+  COMMENT
+  FOLLOW
+  MENTION
+  POST_PUBLISHED
+  REPLY
+  NFT_MINTED
+  NFT_SOLD
+  TOKEN_RECEIVED
+  DAO_VOTE
+}
+
+// ============================================
+// WEB3 & BLOCKCHAIN
+// ============================================
+
+model Wallet {
+  id String @id @default(cuid())
+
+  // User association
+  userId String @unique
+  user   User   @relation("UserWallet", fields: [userId], references: [id], onDelete: Cascade)
+
+  // Wallet addresses
+  address String @unique
+  chainId Int    @default(137) // Polygon mainnet
+
+  // Balances (cached for performance)
+  authTokenBalance String @default("0") // $AUTHΞ token balance
+  nativeBalance    String @default("0") // MATIC balance
+
+  // Metadata
+  provider   String? // metamask, walletconnect, web3auth
+  isVerified Boolean @default(false)
+
+  // Timestamps
+  connectedAt DateTime @default(now())
+  lastSyncAt  DateTime @default(now())
+
+  // Relations
+  nfts         StoryNFT[]
+  transactions Transaction[]
+  tips         Tip[]
+  stakes       Stake[]
+
+  @@index([address])
+  @@index([userId])
+}
+
+model StoryNFT {
+  id String @id @default(cuid())
+
+  // Blockchain data
+  tokenId         String @unique
+  contractAddress String
+  chainId         Int    @default(137)
+
+  // Story reference
+  postId String @unique
+  post   Post   @relation("PostNFT", fields: [postId], references: [id], onDelete: Cascade)
+
+  // Owner
+  walletId String
+  wallet   Wallet @relation(fields: [walletId], references: [id])
+
+  // NFT metadata
+  metadataUri String // IPFS hash
+  ipfsHash    String // Content hash
+  name        String
+  description String @db.Text
+  image       String // Cover image IPFS hash
+
+  // Pricing
+  mintPrice    String  @default("0") // in $AUTHΞ or MATIC
+  currentPrice String? // Listed price if on marketplace
+
+  // Royalties
+  royaltyPercent Int @default(10) // 10% default
+
+  // Status
+  isListed Boolean @default(false)
+  isBurned Boolean @default(false)
+
+  // Timestamps
+  mintedAt  DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  listings      MarketplaceListing[]
+  sales         NFTSale[]
+  collaborators NFTCollaborator[]
+
+  @@index([tokenId])
+  @@index([walletId])
+  @@index([postId])
+  @@index([isListed])
+}
+
+model MarketplaceListing {
+  id String @id @default(cuid())
+
+  // NFT reference
+  nftId String
+  nft   StoryNFT @relation(fields: [nftId], references: [id], onDelete: Cascade)
+
+  // Listing details
+  price    String // in $AUTHΞ or MATIC
+  currency String @default("AUTH") // AUTH or MATIC
+
+  // Seller
+  sellerWalletId String
+
+  // Status
+  isActive  Boolean   @default(true)
+  expiresAt DateTime?
+
+  // Timestamps
+  listedAt  DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  soldAt    DateTime?
+
+  // Relations
+  bids MarketplaceBid[]
+  sale NFTSale?
+
+  @@index([nftId])
+  @@index([isActive])
+  @@index([price])
+}
+
+model MarketplaceBid {
+  id String @id @default(cuid())
+
+  // Listing reference
+  listingId String
+  listing   MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  // Bidder
+  bidderWalletId String
+
+  // Bid details
+  amount   String
+  currency String @default("AUTH")
+
+  // Status
+  isActive   Boolean @default(true)
+  isAccepted Boolean @default(false)
+
+  // Timestamps
+  createdAt DateTime  @default(now())
+  expiresAt DateTime?
+
+  @@index([listingId])
+  @@index([bidderWalletId])
+  @@index([isActive])
+}
+
+model NFTSale {
+  id String @id @default(cuid())
+
+  // NFT reference
+  nftId String
+  nft   StoryNFT @relation(fields: [nftId], references: [id])
+
+  // Listing reference
+  listingId String             @unique
+  listing   MarketplaceListing @relation(fields: [listingId], references: [id])
+
+  // Transaction details
+  sellerWalletId String
+  buyerWalletId  String
+  price          String
+  currency       String
+
+  // Royalty distribution
+  royaltyAmount String
+  platformFee   String
+  sellerAmount  String
+
+  // Blockchain
+  transactionHash String @unique
+
+  // Timestamps
+  soldAt DateTime @default(now())
+
+  @@index([nftId])
+  @@index([transactionHash])
+  @@index([soldAt])
+}
+
+model NFTCollaborator {
+  id String @id @default(cuid())
+
+  // NFT reference
+  nftId String
+  nft   StoryNFT @relation(fields: [nftId], references: [id], onDelete: Cascade)
+
+  // Collaborator
+  userId        String
+  walletAddress String
+
+  // Revenue share
+  sharePercent Int // Percentage of revenue (sum must be 100%)
+  role         String? // e.g., "Co-Author", "Illustrator", "Narrator"
+
+  // Timestamps
+  addedAt DateTime @default(now())
+
+  @@unique([nftId, walletAddress])
+  @@index([nftId])
+  @@index([walletAddress])
+}
+
+model Token {
+  id String @id @default(cuid())
+
+  // Token details
+  symbol   String @unique @default("AUTH")
+  name     String @default("AUTHΞR Token")
+  decimals Int    @default(18)
+
+  // Contract
+  contractAddress String @unique
+  chainId         Int    @default(137)
+
+  // Supply
+  totalSupply       String
+  circulatingSupply String
+
+  // Timestamps
+  deployedAt DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([contractAddress])
+}
+
+model Transaction {
+  id String @id @default(cuid())
+
+  // Wallet reference
+  walletId String
+  wallet   Wallet @relation(fields: [walletId], references: [id])
+
+  // Transaction type
+  type TransactionType
+
+  // Amounts
+  amount   String
+  currency String // AUTH, MATIC, USD
+
+  // Blockchain
+  transactionHash String @unique
+  chainId         Int    @default(137)
+
+  // Details
+  fromAddress String?
+  toAddress   String?
+  description String
+  metadata    Json?
+
+  // Status
+  status        TransactionStatus @default(PENDING)
+  confirmations Int               @default(0)
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  confirmedAt DateTime?
+
+  @@index([walletId])
+  @@index([transactionHash])
+  @@index([type])
+  @@index([status])
+  @@index([createdAt])
+}
+
+enum TransactionType {
+  MINT_NFT
+  SELL_NFT
+  BUY_NFT
+  TIP
+  REWARD
+  STAKE
+  UNSTAKE
+  WITHDRAW
+  DEPOSIT
+  DAO_VOTE
+}
+
+enum TransactionStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  CANCELLED
+}
+
+model Tip {
+  id String @id @default(cuid())
+
+  // Sender
+  senderWalletId String
+  sender         Wallet @relation(fields: [senderWalletId], references: [id])
+
+  // Recipient
+  recipientUserId String
+
+  // Amount
+  amount   String
+  currency String @default("AUTH")
+
+  // Reference
+  postId  String?
+  message String?
+
+  // Blockchain
+  transactionHash String @unique
+
+  // Timestamps
+  createdAt DateTime @default(now())
+
+  @@index([senderWalletId])
+  @@index([recipientUserId])
+  @@index([postId])
+  @@index([createdAt])
+}
+
+model Stake {
+  id String @id @default(cuid())
+
+  // Staker
+  walletId String
+  wallet   Wallet @relation(fields: [walletId], references: [id])
+
+  // Staking target
+  targetUserId String // Author being supported
+
+  // Amount
+  amount String
+
+  // Rewards
+  rewardEarned String @default("0")
+
+  // Status
+  isActive Boolean @default(true)
+
+  // Timestamps
+  stakedAt     DateTime  @default(now())
+  unstakedAt   DateTime?
+  lastRewardAt DateTime  @default(now())
+
+  @@index([walletId])
+  @@index([targetUserId])
+  @@index([isActive])
+}
+
+model DAOProposal {
+  id String @id @default(cuid())
+
+  // Proposal details
+  title       String
+  description String           @db.Text
+  category    ProposalCategory
+
+  // Proposer
+  proposerUserId String
+  proposerWallet String
+
+  // Voting
+  votesFor     String @default("0") // Token amount
+  votesAgainst String @default("0")
+  quorum       String // Minimum votes required
+
+  // Execution
+  isExecuted    Boolean   @default(false)
+  executedAt    DateTime?
+  executionData Json? // Smart contract call data
+
+  // Status
+  status ProposalStatus @default(ACTIVE)
+
+  // Timestamps
+  createdAt      DateTime @default(now())
+  votingStartsAt DateTime
+  votingEndsAt   DateTime
+
+  // Relations
+  votes DAOVote[]
+
+  @@index([status])
+  @@index([category])
+  @@index([votingEndsAt])
+}
+
+enum ProposalCategory {
+  FEATURE
+  POLICY
+  TREASURY
+  GOVERNANCE
+  CONTENT_MODERATION
+  FEATURED_STORY
+}
+
+enum ProposalStatus {
+  ACTIVE
+  PASSED
+  REJECTED
+  EXECUTED
+  CANCELLED
+}
+
+model DAOVote {
+  id String @id @default(cuid())
+
+  // Proposal reference
+  proposalId String
+  proposal   DAOProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  // Voter
+  voterUserId String
+  voterWallet String
+
+  // Vote
+  support     Boolean // true = for, false = against
+  votingPower String // Token amount at snapshot
+  reason      String? @db.Text
+
+  // Blockchain
+  transactionHash String @unique
+
+  // Timestamps
+  votedAt DateTime @default(now())
+
+  @@unique([proposalId, voterWallet])
+  @@index([proposalId])
+  @@index([voterUserId])
+  @@index([votedAt])
+}
+
+model RewardDistribution {
+  id String @id @default(cuid())
+
+  // Recipient
+  userId        String
+  walletAddress String
+
+  // Reward details
+  amount     String
+  rewardType RewardType
+
+  // Source
+  sourcePostId   String?
+  sourceActionId String? // Comment, clap, etc.
+
+  // Status
+  isPaid          Boolean @default(false)
+  transactionHash String?
+
+  // Timestamps
+  earnedAt DateTime  @default(now())
+  paidAt   DateTime?
+
+  @@index([userId])
+  @@index([walletAddress])
+  @@index([rewardType])
+  @@index([isPaid])
+  @@index([earnedAt])
+}
+
+enum RewardType {
+  POST_VIEW
+  POST_READ
+  POST_CLAP
+  COMMENT_RECEIVED
+  STORY_MINTED
+  REFERRAL
+  STAKING_REWARD
+}

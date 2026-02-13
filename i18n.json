@@ -1,0 +1,33 @@
+{
+  "$schema": "https://lingo.dev/schema/i18n.json",
+  "version": "1.10",
+  "locale": {
+    "source": "en",
+    "targets": [
+      "es",
+      "fr",
+      "de",
+      "ja",
+      "zh",
+      "hi",
+      "ar",
+      "pt",
+      "ru",
+      "ko"
+    ]
+  },
+  "buckets": {
+    "react-compiler": {
+      "include": [
+        "client/**/*.tsx",
+        "client/**/*.ts"
+      ],
+      "exclude": [
+        "client/**/*.test.tsx",
+        "client/**/*.spec.tsx",
+        "client/types/**",
+        "client/lib/wagmi-config.ts"
+      ]
+    }
+  }
+}
